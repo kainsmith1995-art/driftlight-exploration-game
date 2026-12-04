@@ -1,124 +1,13 @@
-// The game's rules and state, with no drawing and no browser in it: the player's paddle, the
-// pool of falling blocks and coins, spawning, collisions, score, lives and level. step() advances
-// one fixed step and returns what happened as bit flags, so the caller can react without the
-// world knowing about screens or sound. Nothing here allocates after createWorld returns.
-import { BLOCK, COIN, FIELD, LEVEL, LIVES, PLAYER, POOL_SIZE } from './config.js';
-
-export const KIND_BLOCK = 0;
-export const KIND_COIN = 1;
-
-export const EVENT_HIT = 1;
-export const EVENT_COIN = 2;
-export const EVENT_OVER = 4;
-
-function overlaps(a, b) {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-}
-
-export function createWorld(random) {
-  const player = { x: 0, y: FIELD.groundY - PLAYER.height, width: PLAYER.width, height: PLAYER.height, invulnerable: 0 };
-  const items = [];
-  for (let index = 0; index < POOL_SIZE; index += 1) {
-    items.push({ active: false, kind: KIND_BLOCK, x: 0, y: 0, width: 0, height: 0, speed: 0 });
-  }
-  const state = { player, items, score: 0, lives: LIVES, level: 1, elapsed: 0, blockTimer: 0, coinTimer: 0 };
-
-  function reset() {
-    player.x = (FIELD.width - player.width) / 2;
-    player.invulnerable = 0;
-    for (const item of items) item.active = false;
-    state.score = 0;
-    state.lives = LIVES;
-    state.level = 1;
-    state.elapsed = 0;
-    state.blockTimer = BLOCK.interval;
-    state.coinTimer = COIN.interval;
-  }
-
-  function freeItem() {
-    for (let index = 0; index < items.length; index += 1) if (!items[index].active) return items[index];
-    return null;
-  }
-
-  function spawnBlock() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_BLOCK;
-    item.width = BLOCK.minWidth + random() * (BLOCK.maxWidth - BLOCK.minWidth);
-    item.height = BLOCK.height;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = BLOCK.speed + BLOCK.speedPerLevel * (state.level - 1) + random() * BLOCK.speedJitter;
-  }
-
-  function spawnCoin() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_COIN;
-    item.width = COIN.size;
-    item.height = COIN.size;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = COIN.speed + COIN.speedPerLevel * (state.level - 1);
-  }
-
-  function blockInterval() {
-    return Math.max(BLOCK.minInterval, BLOCK.interval * BLOCK.intervalScale ** (state.level - 1));
-  }
-
-  /**
-   * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless` set (the title
-   * screen's backdrop) things fall but nothing touches the player and nothing scores.
-   */
-  function step(dt, direction, harmless) {
-    let events = 0;
-    state.elapsed += dt;
-    state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
-
-    player.x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * dt));
-    if (player.invulnerable > 0) player.invulnerable = Math.max(0, player.invulnerable - dt);
-
-    state.blockTimer -= dt;
-    if (state.blockTimer <= 0) {
-      spawnBlock();
-      state.blockTimer += blockInterval();
-    }
-    state.coinTimer -= dt;
-    if (state.coinTimer <= 0) {
-      spawnCoin();
-      state.coinTimer += COIN.interval + random() * COIN.intervalJitter;
-    }
-
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      item.y += item.speed * dt;
-      if (item.y > FIELD.groundY) {
-        item.active = false;
-        if (item.kind === KIND_BLOCK && !harmless) state.score += BLOCK.dodgePoints;
-        continue;
-      }
-      if (harmless || !overlaps(item, player)) continue;
-      if (item.kind === KIND_COIN) {
-        item.active = false;
-        state.score += COIN.points;
-        events |= EVENT_COIN;
-      } else if (player.invulnerable === 0) {
-        item.active = false;
-        state.lives -= 1;
-        player.invulnerable = PLAYER.invulnerable;
-        events |= EVENT_HIT;
-        if (state.lives === 0) {
-          events |= EVENT_OVER;
-          break;
-        }
-      }
-    }
-    return events;
-  }
-
-  reset();
-  return { state, reset, step };
+import { FIELD, MAX_FUEL, SHIP } from './config.js';
+export const EVENTS = { scan: 1, discover: 2, empty: 8 };
+const SITES = [{ name: 'Cinderwake', x: 225, y: 210, r: 54, color: '#e88964', find: 'warm crystal singing in the dust', value: 24 }, { name: 'Lumen Reach', x: 640, y: 470, r: 72, color: '#7bdff2', find: 'blue ice that remembers sunlight', value: 30 }, { name: 'Vesper Garden', x: 1060, y: 190, r: 62, color: '#a78bfa', find: 'a living aurora in the rings', value: 40 }, { name: 'Quiet Array', x: 925, y: 575, r: 40, color: '#f6c453', find: 'a signal addressed to tomorrow', value: 55 }];
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+export function createWorld(random) { const stars = Array.from({ length: 130 }, () => ({ x: random() * FIELD.width, y: random() * FIELD.height, a: .25 + random() * .7, s: 1 + random() * 2 })); const ship = { x: 120, y: 555, vx: 0, vy: 0, angle: -.65 }; const state = { ship, stars, sites: SITES.map(site => ({ ...site, discovered: false })), fuel: MAX_FUEL, score: 0, scans: 0, elapsed: 0, log: [] };
+  function log(message) { state.log.push(message); if (state.log.length > 5) state.log.shift(); }
+  function reset() { Object.assign(ship, { x: 120, y: 555, vx: 0, vy: 0, angle: -.65 }); state.fuel = MAX_FUEL; state.score = 0; state.scans = 0; state.elapsed = 0; state.log = ['MISSION 01  //  Wake the driftlight', 'Reach a site and press E to chart it.', 'Q scans the nearest unknown signal.']; for (const site of state.sites) site.discovered = false; }
+  function step(dt, input, frozen = false) { if (frozen) return 0; state.elapsed += dt; let events = 0; if (input.x || input.y) { ship.vx += input.x * SHIP.thrust * dt; ship.vy += input.y * SHIP.thrust * dt; state.fuel = Math.max(0, state.fuel - dt * 2.1); ship.angle = Math.atan2(input.y, input.x); } ship.vx *= Math.pow(SHIP.drag, dt * 60); ship.vy *= Math.pow(SHIP.drag, dt * 60); const speed = Math.hypot(ship.vx, ship.vy); if (speed > SHIP.maxSpeed) { ship.vx *= SHIP.maxSpeed / speed; ship.vy *= SHIP.maxSpeed / speed; } ship.x = Math.max(36, Math.min(FIELD.width - 36, ship.x + ship.vx * dt)); ship.y = Math.max(90, Math.min(FIELD.height - 45, ship.y + ship.vy * dt));
+    if (input.scanPressed) { state.scans++; const near = state.sites.filter(site => !site.discovered).sort((a, b) => distance(ship, a) - distance(ship, b))[0]; log(near ? `SCAN  //  ${near.name} is ${Math.round(distance(ship, near))}u east` : 'SCAN  //  all signals catalogued'); events |= EVENTS.scan; }
+    if (input.dockPressed) { const near = state.sites.find(site => distance(ship, site) < site.r + 42); if (near && !near.discovered) { near.discovered = true; state.score += near.value; state.fuel = Math.min(MAX_FUEL, state.fuel + 18); log(`FOUND  //  ${near.name}: ${near.find}`); events |= EVENTS.discover; } else log(near ? `LOG  //  ${near.name} already charted` : 'DOCK  //  no site within landing range'); }
+    if (state.fuel <= 0 && speed < 8) events |= EVENTS.empty; return events; }
+  reset(); return { state, reset, step };
 }
